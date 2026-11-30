@@ -3,7 +3,7 @@
 ;
 ; Developed by Claude Opus 5.5 in high effort mode.
 ;
-; PCBPATCH.COM: makes PCB386+ v2.22H (17-MAY-96) start 1-2 s (emulated) sooner.
+; PCBPATCH.COM: makes PCB386+ v2.22H and v2.22 start 1-2 s (emulated) sooner.
 ;
 ; At start-up the Watcom C runtime in PCB386.EXE calibrates its delay(): it
 ; asks DOS for the time (int 21h AH=2Ch) until the second changes, then counts
@@ -11,10 +11,17 @@
 ; at every start, and in DOSBox-X each call is a Phar Lap switch to real mode
 ; and back: at cycles=fixed 1000000 the start takes about 8 s instead of 1 s.
 ; PCB386 uses delay() only for the length of its 30 ms beep. The patch replaces
-; the start of the calibration routine (file offset 0xE9298) with
-;     mov dword [0x150a14], 1000000   ; the calls-per-second count
+; the start of the calibration routine with
+;     mov dword [count], 1000000      ; the calls-per-second count
 ;     ret
 ; so the beep keeps a length of the same order and nothing else changes.
+;
+; Two builds are known (see 'variants'); their routines are the same 50 bytes
+; except the address of the count:
+;   v2.22H (17-MAY-96)  1 411 076 bytes  routine at 0xE9298  count 0x150a14
+;   v2.22               1 410 564 bytes  routine at 0xE9108  count 0x150814
+; (the v2.22 values from Frank's pcbpatch_222.asm, 2026-11-29; its CRCs equal
+; the v2.22H routine's with the count address changed).
 ;
 ; Usage: PCBPATCH [/U] [file]
 ;   file  PCB386.EXE to patch; default PCB386.EXE in the current directory,
@@ -23,29 +30,33 @@
 ;
 ; Flow:
 ;  1. Read the switch and the file name from the command line.
-;  2. Open the file; check its size and the 50 bytes at 0xE9298: original,
-;     patched, or anything else (another version: nothing is changed).
+;  2. Open the file; its size picks the variant; check the 50 bytes at the
+;     variant's offset: original, patched, or anything else (another version:
+;     nothing is changed).
 ;  3. Patch: copy the file to <name>.ORG once (kept if it exists), then write
 ;     the 11 new bytes. Undo: check that <name>.ORG holds the original bytes and
 ;     copy its 11 bytes back.
 ;
+;  4. Print the result; exit code 0 on success or nothing to do, 1 on error.
+;
 ; The program holds no byte of PCB386.EXE: it recognises the original and the
 ; patched routine by their size and CRC-32, and takes the bytes for an undo
 ; from the user's own backup.
-;  4. Print the result; exit code 0 on success or nothing to do, 1 on error.
 
         cpu     8086
         org     0x100
 
-FILE_SIZE_LO    equ 0x8804              ; 1 411 076 bytes = 0x00158804
-FILE_SIZE_HI    equ 0x0015
-PATCH_OFF_LO    equ 0x9298              ; file offset 0x000E9298
-PATCH_OFF_HI    equ 0x000E
 CHECK_LEN       equ 50                  ; the calibration routine
 PATCH_LEN       equ 11
-CRC_ORIGINAL    equ 0x12abc5ae          ; CRC-32 of the 50 original bytes
-CRC_TAIL        equ 0x1ca554ea          ; CRC-32 of their last 39 (kept by the patch)
 COPY_BUF        equ 0x4000              ; 16 KB copy buffer (in this segment)
+
+; One entry of the 'variants' table (all dwords little-endian).
+V_SIZE          equ 0                   ; file size
+V_OFF           equ 4                   ; file offset of the routine
+V_CRC_ORIGINAL  equ 8                   ; CRC-32 of the 50 original bytes
+V_CRC_TAIL      equ 12                  ; CRC-32 of their last 39 (kept by the patch)
+V_PATCH         equ 16                  ; the PATCH_LEN new bytes
+V_LEN           equ V_PATCH + PATCH_LEN
 
 start:
         cld
@@ -113,22 +124,20 @@ open_file:
         mov     si, check_buf
         mov     cx, CHECK_LEN
         call    crc32
-        cmp     ax, CRC_ORIGINAL & 0xffff
-        jne     .not_original
-        cmp     dx, CRC_ORIGINAL >> 16
+        mov     bx, V_CRC_ORIGINAL
+        call    crc_equal
         je      is_original
-.not_original:
         mov     si, check_buf
-        mov     di, patched
+        mov     di, [variant]
+        add     di, V_PATCH
         mov     cx, PATCH_LEN
         call    compare
         jne     other_version
         mov     si, check_buf + PATCH_LEN
         mov     cx, CHECK_LEN - PATCH_LEN
         call    crc32
-        cmp     ax, CRC_TAIL & 0xffff
-        jne     other_version
-        cmp     dx, CRC_TAIL >> 16
+        mov     bx, V_CRC_TAIL
+        call    crc_equal
         jne     other_version
         ; Already patched.
         cmp     byte [undo], 0
@@ -152,7 +161,8 @@ is_original:
 .patch:
         call    backup
         jc      done_error              ; backup prints its own message
-        mov     si, patched
+        mov     si, [variant]
+        add     si, V_PATCH
         call    write_patch
         jc      io_error
         mov     dx, msg_patched
@@ -191,13 +201,26 @@ done_ok:
         mov     ax, 0x4c00
         int     0x21
 
-; Seek the open file to the patch offset. CF on error.
+; Seek the open file to the variant's patch offset. CF on error.
 seek_patch:
         mov     bx, [handle]
+        mov     di, [variant]
+
+; Seek the file BX to the patch offset of the variant DI. CF on error.
+seek_variant:
         mov     ax, 0x4200
-        mov     cx, PATCH_OFF_HI
-        mov     dx, PATCH_OFF_LO
+        mov     dx, [di + V_OFF]
+        mov     cx, [di + V_OFF + 2]
         int     0x21
+        ret
+
+; ZF set when DX:AX equals the dword at offset BX of the variant.
+crc_equal:
+        add     bx, [variant]
+        cmp     ax, [bx]
+        jne     .ret
+        cmp     dx, [bx + 2]
+.ret:
         ret
 
 ; Write the PATCH_LEN bytes at SI to the patch offset. CF on error.
@@ -301,8 +324,10 @@ backup_name_make:
         mov     di, bx
         jmp     strcpy
 
-; Read the 50 bytes at the patch offset of the file BX into check_buf.
-; CF on a read error; else ZF set when the file has the right size and the
+; Read the 50 bytes at the patch offset of the file BX into check_buf. The
+; first call (variant still 0) picks the variant by the file size; later calls
+; (the backup) need the size of that variant.
+; CF on a read error; else ZF set when the file has a known size and the
 ; bytes were read.
 read_check:
         mov     ax, 0x4202              ; seek to the end: DX:AX = size
@@ -310,14 +335,30 @@ read_check:
         xor     dx, dx
         int     0x21
         jc      .ret
-        cmp     ax, FILE_SIZE_LO
+        mov     di, [variant]
+        test    di, di
+        jnz     .size
+        mov     di, variants
+.find:
+        cmp     ax, [di + V_SIZE]
+        jne     .next
+        cmp     dx, [di + V_SIZE + 2]
+        jne     .next
+        mov     [variant], di
+        jmp     .seek
+.next:
+        add     di, V_LEN
+        cmp     di, variants_end
+        jne     .find
+        test    di, di                  ; unknown size: ZF clear
+        jmp     .differ
+.size:
+        cmp     ax, [di + V_SIZE]
         jne     .differ
-        cmp     dx, FILE_SIZE_HI
+        cmp     dx, [di + V_SIZE + 2]
         jne     .differ
-        mov     ax, 0x4200
-        mov     cx, PATCH_OFF_HI
-        mov     dx, PATCH_OFF_LO
-        int     0x21
+.seek:
+        call    seek_variant
         jc      .ret
         mov     ah, 0x3f
         mov     cx, CHECK_LEN
@@ -351,9 +392,8 @@ original_from_backup:
         mov     si, check_buf
         mov     cx, CHECK_LEN
         call    crc32
-        cmp     ax, CRC_ORIGINAL & 0xffff
-        jne     .fail
-        cmp     dx, CRC_ORIGINAL >> 16
+        mov     bx, V_CRC_ORIGINAL
+        call    crc_equal
         jne     .fail
         clc
         ret
@@ -497,11 +537,23 @@ close:
 .end:
         ret
 
-; mov dword [0x150a14], 1000000 / ret
-patched:
-        db 0xc7, 0x05, 0x14, 0x0a, 0x15, 0x00
-        dd 1000000
+; The known builds (V_* fields); the patch is mov dword [count], 1000000 / ret.
+variants:
+        ; v2.22H (17-MAY-96): count at 0x150a14
+        dd 1411076, 0xe9298, 0x12abc5ae, 0x1ca554ea
+        db 0xc7, 0x05
+        dd 0x150a14, 1000000
         db 0xc3
+        ; v2.22: count at 0x150814
+        dd 1410564, 0xe9108, 0x508ec2d3, 0x5e805397
+        db 0xc7, 0x05
+        dd 0x150814, 1000000
+        db 0xc3
+variants_end:
+%if variants_end - variants != 2 * V_LEN
+%error "variants: wrong entry length"
+%endif
+variant         dw 0                    ; the file's entry, 0 until known
 
 default_name    db 'PCB386.EXE', 0
 env_name        db 'ORCADEXE=', 0
@@ -511,7 +563,7 @@ handle          dw 0
 backup_handle   dw 0
 
 msg_usage       db 'PCBPATCH [/U] [file]', 13, 10
-                db '  Makes PCB386+ v2.22H start without its 1-2 s delay() calibration.', 13, 10
+                db '  Makes PCB386+ v2.22H/v2.22 start without its 1-2 s delay() calibration.', 13, 10
                 db '  file: PCB386.EXE (default: current directory, then %ORCADEXE%)', 13, 10
                 db '  /U    undo the patch', 13, 10, '$'
 msg_patched     db 'PCB386.EXE patched: the delay() calibration is skipped.', 13, 10, '$'
@@ -519,7 +571,7 @@ msg_backup      db 'Original kept as $'
 msg_already     db 'Already patched: nothing changed (PCBPATCH /U undoes it).', 13, 10, '$'
 msg_restored    db 'Patch undone: the original bytes are back.', 13, 10, '$'
 msg_not_patched db 'Not patched: nothing to undo.', 13, 10, '$'
-msg_other       db 'Not PCB386.EXE v2.22H (17-MAY-96), or patched otherwise: nothing changed.', 13, 10, '$'
+msg_other       db 'Not PCB386.EXE v2.22H or v2.22, or patched otherwise: nothing changed.', 13, 10, '$'
 msg_not_found   db 'Cannot open $'
 msg_io          db 'Read/write error: check that the file is not read-only.', 13, 10, '$'
 msg_backup_fail db 'Cannot write the backup, nothing changed: $'

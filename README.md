@@ -52,9 +52,9 @@ integer scale and smooths the font (Scale2x / Scale3x), so the text stays readab
 At 640×480 and 800×600 the PCB386 board picture is pixel-identical to `VGA640.DRV` and
 `VESA800.DRV`; so are DRAFT's, zoomed out too, and ESP's. ESP fills the whole screen at any resolution.
 
-Package and driver version: **1.8.1** (see the changelog at the end; since 1.8.1 the driver
+Package and driver version: **1.8.2** (see the changelog at the end; since 1.8.1 the driver
 follows the package version). The start screen of PCB386 shows
-`Variable resolution advanced VESA driver  v1.8.1  1920x1080 256 colours` with the mode that
+`Variable resolution advanced VESA driver  v1.8.2  1920x1080 256 colours` with the mode that
 was actually set.
 
 ### Package files
@@ -64,7 +64,7 @@ The package `doscad.drv.<version>.zip` (with its `.sha256` checksum) holds:
 | File | What it is |
 | --- | --- |
 | `DOSCAD.DRV` | The driver, ready to use: the only file you need to install (section 1). |
-| `PCBPATCH.COM` | Optional: makes PCB386 start several seconds sooner, by changing your own copy of `PCB386.EXE` v2.22H (section 5, "Faster PCB386 start"). Not needed by the driver. |
+| `PCBPATCH.COM` | Optional: makes PCB386 start several seconds sooner, by changing your own copy of `PCB386.EXE` v2.22H or v2.22 (section 5, "Faster PCB386 start"). Not needed by the driver. |
 | `README.md` | This document. |
 | `COPYING` | The licence: GNU General Public License, version 2 (the driver is GPL-2.0-or-later). |
 | `banner.svg` | The picture at the top of this document. |
@@ -616,8 +616,9 @@ Original kept as PCB386.ORG
 
 - `PCBPATCH [file]` patches another copy; `PCBPATCH /U` undoes the patch (it takes the
   original bytes from `PCB386.ORG`).
-- It only changes `PCB386.EXE` v2.22H (17-MAY-96, 1 411 076 bytes) whose routine is
-  exactly the expected one; any other file is left untouched. Running it twice changes
+- It only changes `PCB386.EXE` v2.22H (17-MAY-96, 1 411 076 bytes) or v2.22
+  (1 410 564 bytes) whose routine is exactly the expected one; any other file is left
+  untouched. Running it twice changes
   nothing.
 - It copies the file to `PCB386.ORG` first (an existing `PCB386.ORG` is kept).
 
@@ -636,7 +637,7 @@ The build needs no OrCAD file: the 8×8 font is read at run time (section 3, `DO
 
 ```sh
 sh build.sh
-# DOSCAD.DRV v1.8.1: 29456 bytes; image 64864 bytes -> /path/to/DOSCAD.DRV
+# DOSCAD.DRV v1.8.2: 29456 bytes; image 64864 bytes -> /path/to/DOSCAD.DRV
 # PCBPATCH.COM: 1524 bytes -> /path/to/PCBPATCH.COM
 ```
 
@@ -662,6 +663,15 @@ built with `-Os` to fit the 64 KB image.
 
 The version follows semantic versioning: major for a change that needs a new
 configuration, minor for a new feature, patch for a fix.
+
+### 1.8.2 — 2026-11-30
+
+- `PCBPATCH.COM` also patches `PCB386.EXE` v2.22 (1 410 564 bytes), the build most users
+  have, besides v2.22H. Frank found that 1.8.1 refused it and sent a version adapted to
+  v2.22 (thanks!); its routine is the same as v2.22H's, only at another place, so one
+  `PCBPATCH.COM` now handles both. Tested on a v2.22 from the original disks: start at
+  `cycles=fixed 1000000` 8.3 s → 1.4 s.
+- Driver unchanged except its version number, which follows the package (1.8.1 → 1.8.2).
 
 ### 1.8.1 — 2026-11-27
 
