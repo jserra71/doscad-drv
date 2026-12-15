@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: 2026 Joaquim Serra
-SPDX-License-Identifier: GPL-2.0-or-later
+SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
 <p align="center"><img src="banner.svg" alt="DOSCAD.DRV: variable resolution VESA display driver for the DOS OrCAD 386+ suite, written by Claude Opus 5.5" width="100%"></p>
@@ -12,8 +12,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 ## Download
 
 **[Download the latest package from the Releases page](https://github.com/jserra71/doscad-drv/releases/latest)**:
-`doscad.drv.<version>.zip`, with the ready-to-use `DOSCAD.DRV`, the optional
-`PCBPATCH.COM` (section 5), the sources and this document, and
+`doscad.drv.<version>.zip`, with the ready-to-use `DOSCAD.DRV`, its installer `DRVINST.COM`
+(section 1), the optional `PCBPATCH.COM` (section 5), the sources and this document, and
 `doscad.drv.<version>.zip.sha256` to check it (`sha256sum -c doscad.drv.<version>.zip.sha256`).
 
 GitHub's green **Code → Download ZIP** button and the *Source code* archives of each
@@ -37,8 +37,10 @@ yourself (section 6).
 >   This package grants no rights to any OrCAD software.
 > - The driver exists so that the OrCAD 386+ programs can keep working on today's emulated hardware
 >   (interoperability). It does not change, patch or include the original programs. The
->   optional `PCBPATCH.COM` changes 11 bytes of your own copy of `PCB386.EXE`, only when you
->   run it, keeps the original as `PCB386.ORG`, and can undo the change (section 5).
+>   installer `DRVINST.COM` changes only your own configuration files, after asking, keeps a
+>   copy of each and can undo the change (section 1). The optional `PCBPATCH.COM` changes 11
+>   bytes of your own copy of `PCB386.EXE`, only when you run it, keeps the original as
+>   `PCB386.ORG`, and can undo the change (section 5).
 > - It is provided "as is", without any warranty (see the licence at the end). Use it at
 >   your own risk.
 
@@ -52,9 +54,9 @@ integer scale and smooths the font (Scale2x / Scale3x), so the text stays readab
 At 640×480 and 800×600 the PCB386 board picture is pixel-identical to `VGA640.DRV` and
 `VESA800.DRV`; so are DRAFT's, zoomed out too, and ESP's. ESP fills the whole screen at any resolution.
 
-Package and driver version: **1.8.2** (see the changelog at the end; since 1.8.1 the driver
+Package and driver version: **1.8.3** (see the changelog at the end; since 1.8.1 the driver
 follows the package version). The start screen of PCB386 shows
-`Variable resolution advanced VESA driver  v1.8.2  1920x1080 256 colours` with the mode that
+`Variable resolution advanced VESA driver  v1.8.3  1920x1080 256 colours` with the mode that
 was actually set.
 
 ### Package files
@@ -63,10 +65,11 @@ The package `doscad.drv.<version>.zip` (with its `.sha256` checksum) holds:
 
 | File | What it is |
 | --- | --- |
-| `DOSCAD.DRV` | The driver, ready to use: the only file you need to install (section 1). |
+| `DOSCAD.DRV` | The driver, ready to use: the only file OrCAD needs (section 1). |
+| `DRVINST.COM` | Installs `DOSCAD.DRV`, sets your OrCAD configuration files to use it and checks the whole set-up; run it inside DOSBox-X (section 1). |
 | `PCBPATCH.COM` | Optional: makes PCB386 start several seconds sooner, by changing your own copy of `PCB386.EXE` v2.22H or v2.22 (section 5, "Faster PCB386 start"). Not needed by the driver. |
 | `README.md` | This document. |
-| `COPYING` | The licence: GNU General Public License, version 2 (the driver is GPL-2.0-or-later). |
+| `COPYING` | The licence: GNU General Public License, version 3 (the driver is GPL-3.0-or-later). |
 | `banner.svg` | The picture at the top of this document. |
 | `build.sh` | Builds `DOSCAD.DRV` from the sources below (section 6). |
 | `stub.asm` | Loader stub, the part of the file DOS loads: unpacks the driver image into a memory block that stays resident and is shared by every program (upper memory when there is room), and hands control to it. |
@@ -74,6 +77,7 @@ The package `doscad.drv.<version>.zip` (with its `.sha256` checksum) holds:
 | `doscad.c` | Drawing code: the PCB386 display driver entries on a VESA 256-colour mode, the font loader, the scaling and the frame rate overlay. |
 | `link.ld` | Linker script: lays out the flat 16-bit driver image (assembly first, then the C code and data). |
 | `lzpack.py` | Compresses the driver image so that `DOSCAD.DRV` stays small; `stub.asm` unpacks it. |
+| `drvinst.c`, `drvinst.asm`, `drvinst.ld` | Source of `DRVINST.COM` (C, its nasm start-up code and its linker script). |
 | `pcbpatch.asm` | Source of `PCBPATCH.COM` (nasm). |
 
 The sources are only needed to rebuild the driver. `DOSCAD.DRV` unpacks itself in memory
@@ -81,6 +85,40 @@ when it loads, which some antivirus programs report as suspicious; the sources a
 `build.sh` let you build the same file yourself.
 
 ## 1. Install
+
+### With `DRVINST.COM`
+
+1. Unzip the package into a new folder that DOSBox-X can see, for example `~/orcad/doscad`,
+   which is `C:\DOSCAD` when `~/orcad` is mounted as `C:` (section 2). Keep `DRVINST.COM` and
+   `DOSCAD.DRV` together.
+2. Inside DOSBox-X, with OrCAD's variables set as usual (`ORCADESP`, `ORCADEXE`,
+   `ORCADPROJ`), and from the DOS prompt, not from ESP's shell:
+
+   ```
+   C:\> CD \DOSCAD
+   C:\DOSCAD> DRVINST
+   ```
+3. It checks the set-up, lists what it is going to do and asks `Proceed?`. Nothing is
+   changed before you answer `Y`. Then it:
+   - copies `DOSCAD.DRV` to `%ORCADESP%\DRV`;
+   - sets the driver (`PDRV` and `DD`) in every `.CFG` and `.BCF` file that names one: in
+     `TEMPLATE`, in each design under `%ORCADPROJ%` and in `%ORCADEXE%`;
+   - first saves each file it changes in a new `DRVBAK.nnn` directory, in the current one.
+4. Follow the summary (step 7 of the report) for what it only reports: `AUTOEXEC.BAT`, the
+   DOSBox-X configuration (section 2), `ORCADDD` and `EDITOR` are yours to change.
+
+| Command | What it does |
+| --- | --- |
+| `DRVINST` | Checks, shows the plan, asks, installs. |
+| `DRVINST /CHECK` | Only checks; changes nothing. |
+| `DRVINST /UNDO` | Puts back the files of the last `DRVBAK.nnn` of the current directory, after asking. |
+| `DRVINST /?` | Help. |
+
+The report also goes to `DRVINST.TXT` in the current directory: send that file when you ask
+for help. Run `DRVINST` again after you create or copy in a design that names another driver,
+and to update to a new package.
+
+### By hand
 
 1. Unzip the package (see Download at the top) and copy `DOSCAD.DRV` into the OrCAD
    driver directory, next to `VGA640.DRV`. With the folders of section 2 (`~/orcad`
@@ -485,8 +523,12 @@ Not set: steps 2 and 3, which find it in a standard installation.
 
 ## 4. Troubleshooting
 
+Start with `DRVINST /CHECK` (section 1): it looks for most of the set-up faults below and says
+how to fix each one. If you need help, send its report, `DRVINST.TXT`.
+
 | Symptom | Cause and fix |
 | --- | --- |
+| One program, or one design, still has the old picture or a poor one while the others are right | One of its `.CFG` or `.BCF` files names another driver, or an old copy of `DOSCAD.DRV`: run `DRVINST`. |
 | Message `DOSCAD.DRV: no VESA BIOS. In dosbox.conf set machine=svga_dosbox`, then PCB386 stops | The machine has no VESA BIOS: set `machine=svga_dosbox`. |
 | Message `DOSCAD.DRV: cannot read the 8x8 font from OrCAD's VGA640.DRV.`, then PCB386 stops | `VGA640.DRV` is not next to the driver named in `orcaddd` nor in `%ORCADESP%\DRV`, or `doscadfont` names a wrong file: copy it there or set `doscadfont` (section 3). |
 | DRAFT prints `ERROR: You MUST use a V4.20 or later video driver` and exits | `DOSCAD.DRV` older than 1.2.0: install 1.2.0 or later. |
@@ -637,12 +679,14 @@ The build needs no OrCAD file: the 8×8 font is read at run time (section 3, `DO
 
 ```sh
 sh build.sh
-# DOSCAD.DRV v1.8.2: 29456 bytes; image 64864 bytes -> /path/to/DOSCAD.DRV
-# PCBPATCH.COM: 1524 bytes -> /path/to/PCBPATCH.COM
+# DOSCAD.DRV v1.8.3: 29712 bytes; image 65440 bytes -> /path/to/DOSCAD.DRV
+# PCBPATCH.COM: 1617 bytes -> /path/to/PCBPATCH.COM
+# DRVINST.COM: 27860 bytes -> /path/to/DRVINST.COM
 ```
 
 Overrides: `DOSCAD_OUT` (build directory, default `build/`), `DOSCAD_DRV` (the
-finished driver, default `DOSCAD.DRV` next to the script; `PCBPATCH.COM` goes next to it).
+finished driver, default `DOSCAD.DRV` next to the script; `PCBPATCH.COM` and `DRVINST.COM`
+go next to it).
 
 - `doscad.asm`: the load routine, the entry table and the entry thunk, and the span kernel
   that writes every row and pixel to video memory (real mode, nasm).
@@ -652,7 +696,10 @@ finished driver, default `DOSCAD.DRV` next to the script; `PCBPATCH.COM` goes ne
   when there is room (PCB386 loads drivers into a fixed 32 KB block, so the file must stay
   under 32 KB). Code that runs only at start-up is marked `COLD`
   (built for size), to keep the drawing code at `-O2` within both limits.
-- The version is `DOSCAD_VERSION` in `doscad.c`; `build.sh` prints it.
+- `drvinst.c`, `drvinst.asm`, `drvinst.ld`: the installer. It is built last, with the size and
+  CRC-32 of the `DOSCAD.DRV` just built, and installs only that one.
+- The version is `DOSCAD_VERSION` in `doscad.c`; `build.sh` prints it and also writes it, as
+  plain text, near the start of `DOSCAD.DRV`.
 
 Trace build, for debugging: `DOSCAD_CFLAGS=-DDOSCAD_TRACE sh build.sh`.
 It records every driver call (entry, arguments, start and end time, 16 bytes each) and
@@ -663,6 +710,18 @@ built with `-Os` to fit the 64 KB image.
 
 The version follows semantic versioning: major for a change that needs a new
 configuration, minor for a new feature, patch for a fix.
+
+### 1.8.3 — 2026-12-15
+
+- Licence now GPL-3.0-or-later (`COPYING` carries the GPL version 3 text). Packages up to
+  1.8.2 stay under GPL-2.0-or-later.
+- `build.sh` builds with gcc 14: without `-fno-reorder-blocks-and-partition` gcc 14 moved
+  about 10 KB into `.text.unlikely` and the image no longer fitted in 64 KB.
+- New `DRVINST.COM`: one command that installs the driver, sets it in every OrCAD
+  configuration file and checks the whole set-up, after showing the plan and asking. It keeps
+  a copy of every file it changes; `/UNDO` puts them back, `/CHECK` only checks (section 1).
+- Driver: same drawing code; only its version number (1.8.2 → 1.8.3) and a plain version text
+  in the file, which `DRVINST.COM` reads, are new.
 
 ### 1.8.2 — 2026-11-30
 
@@ -897,9 +956,9 @@ Documentation only; `DOSCAD.DRV` is unchanged and still reports v1.0.0.
 ## Licence
 
 Copyright 2026 Joaquim Serra; the stroke font text (1.6.3) copyright 2026 Michael Solis.
-GPL-2.0-or-later: you can redistribute and modify it under
+GPL-3.0-or-later: you can redistribute and modify it under
 the terms of the GNU General Public License as published by the Free Software Foundation,
-either version 2 of the License or (at your option) any later version; the text is in
+either version 3 of the License or (at your option) any later version; the text is in
 `COPYING`. This program is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU General Public License for more details.

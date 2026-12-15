@@ -1,6 +1,6 @@
 <!--
 SPDX-FileCopyrightText: 2026 Joaquim Serra
-SPDX-License-Identifier: GPL-2.0-or-later
+SPDX-License-Identifier: GPL-3.0-or-later
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640"
      role="img" aria-labelledby="t d">
@@ -96,7 +96,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
   <!-- Authorship -->
   <rect x="60" y="470" width="366" height="42" rx="6" fill="#ffff55"/>
   <text class="badge" x="78" y="498">Written by Claude Opus 5.5</text>
-  <text class="badge2" x="448" y="498">100% vibe coded · GPL-2.0-or-later</text>
+  <text class="badge2" x="448" y="498">100% vibe coded · GPL-3.0-or-later</text>
 
   <!-- Disclaimer -->
   <path d="M60 548H1220" stroke="#1f2758" stroke-width="1"/>

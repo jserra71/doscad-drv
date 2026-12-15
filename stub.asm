@@ -1,5 +1,5 @@
 ; SPDX-FileCopyrightText: 2026 Joaquim Serra
-; SPDX-License-Identifier: GPL-2.0-or-later
+; SPDX-License-Identifier: GPL-3.0-or-later
 ;
 ; Developed by Claude Opus 5.5 in high effort mode.
 ;
@@ -50,6 +50,9 @@ no_memory:
 no_vesa:
         db      "DOSCAD.DRV: no VESA BIOS. In dosbox.conf set machine=svga_dosbox", 13, 10
         db      "(see README.md of the driver). Press a key.", 13, 10, "$"
+version:
+        ; Read by DRVINST.COM to name a DOSCAD.DRV that is not its own (VERSION from build.sh).
+        db      "DOSCAD.DRV version ", VERSION, 0
 
 load_routine:
         push    bp

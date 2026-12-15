@@ -1,5 +1,5 @@
 ; SPDX-FileCopyrightText: 2026 Joaquim Serra
-; SPDX-License-Identifier: GPL-2.0-or-later
+; SPDX-License-Identifier: GPL-3.0-or-later
 ;
 ; Developed by Claude Opus 5.5 in high effort mode.
 ;
