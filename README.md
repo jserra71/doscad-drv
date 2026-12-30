@@ -54,9 +54,9 @@ integer scale and smooths the font (Scale2x / Scale3x), so the text stays readab
 At 640×480 and 800×600 the PCB386 board picture is pixel-identical to `VGA640.DRV` and
 `VESA800.DRV`; so are DRAFT's, zoomed out too, and ESP's. ESP fills the whole screen at any resolution.
 
-Package and driver version: **1.8.3** (see the changelog at the end; since 1.8.1 the driver
+Package and driver version: **1.8.4** (see the changelog at the end; since 1.8.1 the driver
 follows the package version). The start screen of PCB386 shows
-`Variable resolution advanced VESA driver  v1.8.3  1920x1080 256 colours` with the mode that
+`Variable resolution advanced VESA driver  v1.8.4  1920x1080 256 colours` with the mode that
 was actually set.
 
 ### Package files
@@ -521,6 +521,18 @@ Not set: steps 2 and 3, which find it in a standard installation.
   DOSBox-X keeps up with its `cycles` setting; with a `cycles` value too high for the PC
   the rate shown is higher than the real one (section 5).
 
+### `DOSCADWHEEL=1` — mouse wheel zoom
+
+- `set doscadwheel=1` makes the mouse wheel zoom in DRAFT and PCB386: up zooms in, down zooms
+  out. The driver answers the program's next key poll with `z` and `i`, or `z` and `o`, the
+  keys of the Zoom menu.
+- It also needs `mouse_wheel_key=0` in the `[sdl]` section of `dosbox-x.conf`; otherwise
+  DOSBox-X turns the wheel into arrow keys itself.
+- The program receives plain keys: do not turn the wheel while a text prompt is open, or the
+  letters go into the text.
+- Several notches turned faster than the program redraws count as one zoom.
+- Never active in ESP. Not set or 0: off (the default).
+
 ## 4. Troubleshooting
 
 Start with `DRVINST /CHECK` (section 1): it looks for most of the set-up faults below and says
@@ -554,6 +566,8 @@ how to fix each one. If you need help, send its report, `DRVINST.TXT`.
 | With `cycles=fixed`, the mouse moves in jumps in ESP but not in PCB386 | ESP uses `VGA640.DRV`, which has no idle halt, so the emulated time falls behind: set `DD = 'DOSCAD.DRV'` in the project's `ESP.CFG` (section 1). |
 | At 2560×1440 the picture is stretched (wrong aspect ratio) | DOSBox-X has no 2560×1440 mode and the driver took 1920×1440 (4:3): add the `vesamoed` line of section 3 ("16:9 sizes the card lacks"). |
 | In DRAFT, the text of a zoomed-out sheet is blocky (the 8×8 font reduced) instead of `VGA640.DRV`'s smooth stroke font | `DOSCAD.DRV` older than 1.6.3: update. With 1.6.3 or later, the driver could not read the stroke font from `VGA640.DRV` (same search as the font, `DOSCADFONT`). |
+| DRAFT started from ESP opens in ESP's resolution and scale, not in `doscadvres` / `doscadvscale` | `DOSCAD.DRV` older than 1.8.4: update. |
+| The mouse wheel does not zoom | Set `doscadwheel=1` (section 3) and `mouse_wheel_key=0` in `[sdl]`; needs `DOSCAD.DRV` 1.8.4 or later. |
 | Text too small | Raise `doscadvscale`. |
 | Window larger than the desktop | Use a smaller `doscadvres`, or full screen with `fullresolution=desktop`. |
 
@@ -679,9 +693,9 @@ The build needs no OrCAD file: the 8×8 font is read at run time (section 3, `DO
 
 ```sh
 sh build.sh
-# DOSCAD.DRV v1.8.3: 29712 bytes; image 65440 bytes -> /path/to/DOSCAD.DRV
+# DOSCAD.DRV v1.8.4: 30080 bytes; image 65376 bytes -> /path/to/DOSCAD.DRV
 # PCBPATCH.COM: 1617 bytes -> /path/to/PCBPATCH.COM
-# DRVINST.COM: 27860 bytes -> /path/to/DRVINST.COM
+# DRVINST.COM: 27992 bytes -> /path/to/DRVINST.COM
 ```
 
 Overrides: `DOSCAD_OUT` (build directory, default `build/`), `DOSCAD_DRV` (the
@@ -694,8 +708,8 @@ go next to it).
 - `link.ld`: the flat image (at most 64 KB); `lzpack.py`: its compressor; `stub.asm`: the
   loader that unpacks it into a resident block shared by every program, in upper memory
   when there is room (PCB386 loads drivers into a fixed 32 KB block, so the file must stay
-  under 32 KB). Code that runs only at start-up is marked `COLD`
-  (built for size), to keep the drawing code at `-O2` within both limits.
+  under 32 KB). Code that runs only at start-up and other rarely used
+  code is marked `COLD` (built with `-Os`), to keep the drawing code at `-O2` within both limits.
 - `drvinst.c`, `drvinst.asm`, `drvinst.ld`: the installer. It is built last, with the size and
   CRC-32 of the `DOSCAD.DRV` just built, and installs only that one.
 - The version is `DOSCAD_VERSION` in `doscad.c`; `build.sh` prints it and also writes it, as
@@ -706,10 +720,33 @@ It records every driver call (entry, arguments, start and end time, 16 bytes eac
 appends them to `C:\DOSCAD.TRC` whenever its buffer fills. It is
 built with `-Os` to fit the 64 KB image.
 
+Caller log, to find out why a program opens in the wrong mode:
+`DOSCAD_CFLAGS=-DDOSCAD_CALLER sh build.sh`, then `set doscadcaller=1` in DOS. Every time a
+program opens the screen, one line is added to `C:\CALLER.TXT`: the program's name, whether
+the driver took it for ESP, the size and scale requested (0: not set; scale -1: ESP's
+automatic one) and the mode, scale and screen size it set. Also built with `-Os`; the two
+flags can be combined. The driver in the package has neither.
+
 ## 7. Changelog
 
 The version follows semantic versioning: major for a change that needs a new
 configuration, minor for a new feature, patch for a fix.
+
+### 1.8.4 — 2026-12-30
+
+Contributed by Michael Solis (thanks!).
+
+- New: mouse wheel zoom in DRAFT and PCB386 with `set doscadwheel=1` and
+  `mouse_wheel_key=0` in `dosbox-x.conf` (section 3). Off by default.
+- Fix: DRAFT started from ESP, when both use the same driver file, kept ESP's mode and scale,
+  because ESP leaves the screen open. The driver now opens the screen again when the caller
+  changes between ESP and another program.
+- New, for debugging: a build with `-DDOSCAD_CALLER` logs every screen open in
+  `C:\CALLER.TXT` (section 6). It is not in the driver of the package.
+- `DRVINST.COM` lists `DOSCADWHEEL` and reminds you of the DOSBox-X setting it needs.
+- The keyboard and mouse hooks share their code and the `COLD` code is built with `-Os`, so
+  that the image still fits in 64 KB with gcc 14.
+- Picture and redraw speed unchanged: pixel-identical to 1.8.3 in every tested mode.
 
 ### 1.8.3 — 2026-12-15
 
@@ -955,7 +992,8 @@ Documentation only; `DOSCAD.DRV` is unchanged and still reports v1.0.0.
 
 ## Licence
 
-Copyright 2026 Joaquim Serra; the stroke font text (1.6.3) copyright 2026 Michael Solis.
+Copyright 2026 Joaquim Serra; the stroke font text (1.6.3) and the
+mouse wheel zoom (1.8.4) copyright 2026 Michael Solis.
 GPL-3.0-or-later: you can redistribute and modify it under
 the terms of the GNU General Public License as published by the Free Software Foundation,
 either version 3 of the License or (at your option) any later version; the text is in

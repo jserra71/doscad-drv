@@ -2,6 +2,7 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
 ; Developed by Claude Opus 5.5 in high effort mode.
+; INT 33h hook state kept across loads (1.8.4): Michael Solis with Claude.
 ;
 ; DOSCAD.DRV loader stub: the part of the file DOS loads.
 ;
@@ -35,6 +36,7 @@
 ;
 ; Built by build.sh with -DFULL_PARAS=<image paragraphs>, -DTABLE=<entry
 ; table offset>, -DOLD16=<old16 offset>, -DKBHOOKED=<keyboard_hooked offset>,
+; -DOLD33=<old33 offset>, -DMHOOKED=<mouse_hooked offset>,
 ; -DIMAGE_ID=<12 bytes> and -DPAYLOAD="<compressed image>".
 
         bits 16
@@ -118,12 +120,16 @@ load_routine:
         push    ax
         call    restore_strategy
         pop     ax
-        ; keep the INT 16h hook's state across the new copy
+        ; keep the INT 16h and INT 33h hooks' state across the new copy
         mov     es, ax
         mov     ebx, [es:OLD16]
         mov     [cs:saved_old16], ebx
         mov     ebx, [es:KBHOOKED]
         mov     [cs:saved_hooked], ebx
+        mov     ebx, [es:OLD33]
+        mov     [cs:saved_old33], ebx
+        mov     ebx, [es:MHOOKED]
+        mov     [cs:saved_mhooked], ebx
         push    cs
         pop     ds
         mov     si, payload
@@ -136,6 +142,10 @@ load_routine:
         mov     [es:OLD16], ebx
         mov     ebx, [cs:saved_hooked]
         mov     [es:KBHOOKED], ebx
+        mov     ebx, [cs:saved_old33]
+        mov     [es:OLD33], ebx
+        mov     ebx, [cs:saved_mhooked]
+        mov     [es:MHOOKED], ebx
 .unpacked:
         ; 3. shrink our own block to the stub
         les     di, [bp+6]
@@ -334,6 +344,10 @@ old_link:
 saved_old16:
         dd      0
 saved_hooked:
+        dd      0
+saved_old33:
+        dd      0
+saved_mhooked:
         dd      0
 mcb_name:
         db      "DOSCAD", 0, 0

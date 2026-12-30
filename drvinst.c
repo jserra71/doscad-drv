@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Developed by Claude Opus 5.5 in high effort mode.
+// DOSCADWHEEL check (1.8.4): Claude Opus 5.6, 2026-12-30.
 //
 // DRVINST.COM: installs DOSCAD.DRV in an OrCAD 386+ set-up and checks it.
 //
@@ -677,7 +678,8 @@ static i32 parse_number(const char *v)
 
 static const char *const VARIABLES[] = {
     "ORCADESP", "ORCADEXE", "ORCADPROJ", "ORCADDD", "DOSCADVRES", "DOSCADESPRES",
-    "DOSCADVSCALE", "DOSCADVFPS", "DOSCADIDLE", "DOSCADFONT", 0,
+    "DOSCADVSCALE", "DOSCADVFPS", "DOSCADIDLE", "DOSCADFONT",
+    "DOSCADWHEEL", 0,
 };
 
 static const char *orcad_esp;
@@ -792,6 +794,10 @@ static void check_environment(void)
     s = get_env("DOSCADIDLE");
     if (s && parse_number(s) == 0) {
         note_s("DOSCADIDLE=0 turns the idle halt off: DOSBox-X keeps a host core busy.");
+    }
+    s = get_env("DOSCADWHEEL");
+    if (s && parse_number(s) == 1) {
+        note_s("DOSCADWHEEL=1: the wheel zooms only with mouse_wheel_key=0 in [sdl] of dosbox-x.conf.");
     }
 }
 

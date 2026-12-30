@@ -1,7 +1,10 @@
 ; SPDX-FileCopyrightText: 2026 Joaquim Serra
+; SPDX-FileCopyrightText: 2026 Michael Solis
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
 ; Developed by Claude Opus 5.5 in high effort mode.
+; Mouse wheel zoom, ESP to DRAFT reopening and caller log (1.8.4): Michael Solis with
+; Claude; revised 2026-12-30 by Claude Opus 5.6 (shared vector hooks, size, checks).
 ;
 ; DOSCAD.DRV real-mode stub: load routine, entry table, per-entry thunks
 ; that switch to the driver's own stack and call the C dispatcher, and the
@@ -473,13 +476,92 @@ pixel_put:
 IDLE_POLLS equ 500
         global int16_hook
         global old16
+        global int33_hook
+        global old33
+        global idle_on
+        global wheel_on
+        global pair_stage
+        global wheel_dir
+        global wheel_skip
+; Mouse wheel zoom (DOSCADWHEEL=1). DOSBox-X reports the wheel in BH of INT 33h
+; function 3 and clears it there, whoever asks, so int33_hook gives the program
+; BH=0 and keeps the direction (1 = up, 2 = down; up is a negative BH in
+; DOSBox-X). A poll of the keyboard with no real key waiting then answers
+; "z" followed by "i" (up) or "o" (down): OrCAD's zoom in and zoom out keys.
+; Notches that arrive before the pair has been read are one zoom.
+int33_hook:
+        cmp     ax, 3
+        je      .f3
+        jmp     far [cs:old33]
+.f3:
+        pushf
+        call    far [cs:old33]
+        cmp     byte [cs:wheel_skip], 0
+        jne     .skip
+        test    bh, bh
+        jz      .out
+        mov     byte [cs:wheel_dir], 2  ; positive: down
+        test    bh, 0x80
+        jz      .out
+        mov     byte [cs:wheel_dir], 1  ; negative: up
+        jmp     .out
+.skip:
+        mov     byte [cs:wheel_skip], 0 ; the first count after open is old
+.out:
+        xor     bh, bh
+        iret
+
+; Asks INT 33h for the wheel (int33_hook keeps it). AX, BX, CX and DX are kept.
+wheel_poll:
+        push    ax
+        push    bx
+        push    cx
+        push    dx
+        mov     ax, 3
+        int     0x33
+        pop     dx
+        pop     cx
+        pop     bx
+        pop     ax
+        ret
+
 int16_hook:
         cmp     ah, 0x01
         je      .poll
         cmp     ah, 0x11
         je      .poll
+        cmp     ah, 0x00
+        je      .read
+        cmp     ah, 0x10
+        je      .read
         jmp     far [cs:old16]
+.read:
+        cmp     byte [cs:pair_stage], 0
+        jne     .pair_read
+        jmp     far [cs:old16]
+.pair_read:
+        mov     ax, 0x2c7a
+        cmp     byte [cs:pair_stage], 1
+        je      .pair_next
+        mov     ax, [cs:pair_second]
+        mov     byte [cs:pair_stage], 0
+        mov     byte [cs:wheel_dir], 0  ; notches during the pair are this zoom
+        iret
+.pair_next:
+        mov     byte [cs:pair_stage], 2
+        iret
 .poll:
+        cmp     byte [cs:pair_stage], 0
+        je      .poll_bios
+        mov     ax, 0x2c7a
+        cmp     byte [cs:pair_stage], 1
+        je      .pair_peek
+        mov     ax, [cs:pair_second]
+.pair_peek:
+        or      ax, ax          ; ZF = 0: a key
+        sti
+        retf    2
+.poll_bios:
         pushf
         call    far [cs:old16]
         jnz     .key
@@ -492,7 +574,14 @@ int16_hook:
         je      .same_tick
         mov     [cs:poll_tick], ax
         mov     word [cs:poll_count], 0
+        cmp     byte [cs:wheel_on], 0
+        je      .same_tick
+        call    wheel_poll      ; once per tick, in case the program does not
 .same_tick:
+        cmp     byte [cs:wheel_dir], 0
+        jne     .start_pair
+        cmp     byte [cs:idle_on], 0
+        je      .empty
         cmp     word [cs:poll_count], IDLE_POLLS
         jae     .idle
         inc     word [cs:poll_count]
@@ -528,6 +617,20 @@ int16_hook:
         sti
         cmp     ax, ax          ; ZF = 1: no key
         retf    2
+.start_pair:
+        mov     word [cs:pair_second], 0x1769   ; "i": zoom in
+        cmp     byte [cs:wheel_dir], 1
+        je      .pair_go
+        mov     word [cs:pair_second], 0x186f   ; "o": zoom out
+.pair_go:
+        mov     byte [cs:wheel_dir], 0
+        mov     byte [cs:pair_stage], 1
+        pop     ds
+        pop     ax
+        mov     ax, 0x2c7a
+        or      ax, ax          ; ZF = 0: a key ("z")
+        sti
+        retf    2
 .key:
         mov     word [cs:poll_count], 0
         sti
@@ -535,11 +638,18 @@ int16_hook:
 
         alignb  2
 old16:          dw 0, 0         ; the previous INT 16h vector (offset, segment)
+old33:          dw 0, 0         ; the previous INT 33h vector
 poll_tick:      dw 0
 poll_count:     dw 0
 mouse_x:        dw 0
 mouse_y:        dw 0
 mouse_b:        dw 0
+pair_second:    dw 0
+idle_on:        db 0
+wheel_on:       db 0
+pair_stage:     db 0            ; 0 none, 1 "z" next, 2 second key next
+wheel_dir:      db 0            ; 0 none, 1 up, 2 down
+wheel_skip:     db 0            ; 1: the next count is old, discard it
 
         section .bss
         alignb  16

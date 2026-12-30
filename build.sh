@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Developed by Claude Opus 5.5 in high effort mode.
+# Caller log build (1.8.4): Michael Solis with Claude; revised 2026-12-30 by Claude Opus 5.6.
 #
 # Builds DOSCAD.DRV.
 #  1. Checks that every tool the build needs is installed.
@@ -55,12 +56,13 @@ mkdir -p "$out"
 
 # 2. -O2 without function inlining and alignment padding: about 11 % faster
 # redraws than -Os and still 3 KB under the 32 KB block. The trace
-# build (DOSCAD_CFLAGS=-DDOSCAD_TRACE) carries a large buffer, so it stays at
+# build (DOSCAD_CFLAGS=-DDOSCAD_TRACE) carries a large buffer and the caller log
+# build (-DDOSCAD_CALLER) its code, so both stay at
 # -Os to fit the 64 KB image. No hot/cold split: gcc 14 moves about 10 KB into
 # .text.unlikely and the image no longer fits in 64 KB.
 opt="-O2 -fno-inline-functions -fno-align-functions -fno-align-jumps -fno-align-loops -fno-align-labels -fno-reorder-blocks-and-partition"
 case "${DOSCAD_CFLAGS:-}" in
-*DOSCAD_TRACE*) opt="-Os" ;;
+*DOSCAD_TRACE*|*DOSCAD_CALLER*) opt="-Os" ;;
 esac
 
 nasm -f elf32 -o "$out/doscad-asm.o" "$here/doscad.asm"
@@ -73,6 +75,8 @@ objcopy -O binary "$out/image.elf" "$out/image.bin"
 table=$(nm "$out/image.elf" | awk '$3 == "entry_table" {print "0x" $1}')
 old16=$(nm "$out/image.elf" | awk '$3 == "old16" {print "0x" $1}')
 kbhooked=$(nm "$out/image.elf" | awk '$3 == "keyboard_hooked" {print "0x" $1}')
+old33=$(nm "$out/image.elf" | awk '$3 == "old33" {print "0x" $1}')
+mhooked=$(nm "$out/image.elf" | awk '$3 == "mouse_hooked" {print "0x" $1}')
 # The build's identity, which the stub looks for in a resident image: the first
 # 12 bytes of the image's SHA-256, as a nasm byte list.
 image_id=$(python3 -I -c 'import hashlib, sys; print(",".join("0x%02x" % b for b in hashlib.sha256(open(sys.argv[1], "rb").read()).digest()[:12]))' "$out/image.bin")
@@ -85,7 +89,7 @@ version=$(sed -n 's/^#define DOSCAD_VERSION "\(.*\)"$/\1/p' "$here/doscad.c")
 python3 -I "$here/lzpack.py" "$out/image.bin" "$out/image.lz"
 size=$(stat -c %s "$out/image.bin")
 nasm -f bin -DFULL_PARAS=$(( (size + 15) / 16 + 2 )) -DTABLE="$table" \
-    -DOLD16="$old16" -DKBHOOKED="$kbhooked" -DIMAGE_ID="$image_id" \
+    -DOLD16="$old16" -DKBHOOKED="$kbhooked" -DOLD33="$old33" -DMHOOKED="$mhooked" -DIMAGE_ID="$image_id" \
     -DVERSION="'$version'" -DPAYLOAD="'$out/image.lz'" -o "$out/stub.bin" "$here/stub.asm"
 
 # 5. The MZ header.

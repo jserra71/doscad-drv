@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Developed by Claude Opus 5.5 in high effort mode.
+// Mouse wheel zoom, ESP to DRAFT reopening and caller log (1.8.4): Michael Solis with
+// Claude; revised 2026-12-30 by Claude Opus 5.6 (shared vector hooks, size, checks).
 //
 // DOSCAD.DRV drawing code: the PCB386 display driver entries on a VESA 256-colour
 // banked mode, compiled with gcc -m16 and called from doscad.asm.
@@ -35,7 +37,7 @@
 //     set, instead of DOSCADVRES, and take the largest scale that fits 640x480
 //     (not DOSCADVSCALE).
 //  9. Programs started from ESP find INT 16h reset to the vector the hook
-//     replaced; dispatch() puts the hook back (keep_keyboard_hook).
+//     replaced; dispatch() puts the hook back (keep_vector).
 // 10. Text at a text scale other than 1, under SetScale above 1, or a single
 //     control character uses the stroke font read from the user's VGA640.DRV
 //     with the 8x8 font (load_strokes, contributed by Michael Solis); without
@@ -43,8 +45,11 @@
 // 11. The image and the stroke font block stay resident for the DOS session,
 //     shared by every program (stub.asm): ESP may call the driver PCB386 or
 //     DRAFT loaded after they end. Each load unpacks a fresh image but keeps
-//     the INT 16h hook's state, so hook_keyboard() may find its own hook in
-//     the vector.
+//     the state of the hooks, so hook_vector() may find its own hook in the
+//     vector.
+// 12. With DOSCADWHEEL=1 the mouse wheel zooms DRAFT and PCB386: int33_hook
+//     (doscad.asm) keeps the wheel count of INT 33h function 3 and int16_hook
+//     answers the program's next key poll with "z" and "i" or "o".
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -68,7 +73,9 @@ struct regs
 
 extern void int86(struct regs *r);
 extern void int16_hook(void);
-extern u16 old16[2];
+extern u16 old16[2], old33[2];
+extern void int33_hook(void);
+extern u8 idle_on, wheel_on, pair_stage, wheel_dir, wheel_skip;
 extern char image_end[];
 extern u16 args[32];
 extern u16 ret_ax, ret_bx, ret_cx, ret_dx, g_entry;
@@ -300,11 +307,11 @@ enum { WRITE_REPLACE = 0, WRITE_OR = 1, WRITE_XOR = 2 };
 #define BLOCK_PARAGRAPHS 0x400
 #define MAX_SCALE 4
 #define ROW_BUFFER 4096
-/// Version of DOSCAD.DRV (semver); build.sh prints it.
 /// Start-up and shut-down code: built for size, so the drawing code keeps -O2 within the
 /// 64 KB image.
-#define COLD __attribute__((cold))
-#define DOSCAD_VERSION "1.8.3"
+#define COLD __attribute__((cold, optimize("Os")))
+/// Version of DOSCAD.DRV (semver); build.sh prints it.
+#define DOSCAD_VERSION "1.8.4"
 
 static const u8 COLOUR_TO_VGA[16] = {0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14, 15};
 static const u8 DASH[4] = {1, 1, 0, 0};
@@ -332,7 +339,9 @@ static int opened;
 /// DOSCADVFPS=1: the frame rate overlay is on.
 static int show_fps;
 /// DOSCADIDLE (default 1): halt the CPU in the keyboard poll loop.
-static int idle_halt, keyboard_hooked;
+static int idle_halt, keyboard_hooked, mouse_hooked;
+/// 1 when the screen was opened for ESP (its scale and mode rule), 0 for DRAFT, PCB386 and the rest.
+static int open_esp;
 static u16 block_segment;
 static int block_allocated;
 static u16 mode_number;
@@ -3163,6 +3172,13 @@ COLD static int env_name_is(u16 env, u16 p, const char *text)
     return peek8(env, p) == 0;
 }
 
+#ifdef DOSCAD_CALLER
+/// Build with -DDOSCAD_CALLER: DOSCADCALLER=1 logs one line per screen open in C:\CALLER.TXT.
+static char caller_name[16];
+static int caller_flag, caller_log;
+static i32 dbg_w, dbg_h, dbg_s;
+#endif
+
 /// 1 when the caller is ESP (ESPMAIN.EXE, its launcher ORCAD.EXE) or one of ESP's
 /// configuration programs (ESP_C, PCB_C, SDT_C, PLD_C, VST_C: *_C.EXE), all drawn for
 /// 640x480. The program's path follows its environment block (after the empty string
@@ -3188,9 +3204,90 @@ COLD static int caller_is_esp(void)
             name = (u16)(q + 1);
         }
     }
-    return env_name_is(env, name, "ESPMAIN.EXE") || env_name_is(env, name, "ORCAD.EXE") ||
-           (q - name > 6 && env_name_is(env, (u16)(q - 6), "_C.EXE"));
+    int is_esp = env_name_is(env, name, "ESPMAIN.EXE") || env_name_is(env, name, "ORCAD.EXE") ||
+                 (q - name > 6 && env_name_is(env, (u16)(q - 6), "_C.EXE"));
+#ifdef DOSCAD_CALLER
+    {
+        int k = 0;
+        for (u16 i = name; peek8(env, i) != 0 && k < 14; i++) {
+            caller_name[k++] = (char)peek8(env, i);
+        }
+        caller_name[k] = 0;
+        caller_flag = is_esp;
+    }
+#endif
+    return is_esp;
 }
+
+#ifdef DOSCAD_CALLER
+__attribute__((optimize("Os"))) static void dbg_num(char **m, i32 v)
+{
+    char d[12];
+    int n = 0;
+    if (v < 0) {
+        *(*m)++ = '-';
+        v = -v;
+    }
+    do {
+        d[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    while (n) {
+        *(*m)++ = d[--n];
+    }
+}
+
+/// DOSCADCALLER=1: appends one line per screen open to C:\CALLER.TXT: the program name
+/// the driver saw, whether it counted it as ESP, the requested mode and scale, and the
+/// mode, scale and screen size it set.
+COLD __attribute__((optimize("Os"))) static void report_caller(void)
+{
+    static const char fname[] = "C:\\CALLER.TXT";
+    static const char *const part[] = {" ESP=no req=", "x", " s=", " -> phys=", "x", " scale=", " screen=", "x"};
+    char *message = (char *)vbe_info;
+    char *m = message;
+    for (const char *c = caller_name; *c; c++) {
+        *m++ = *c;
+    }
+    i32 num[8] = {dbg_w, dbg_h, dbg_s, phys_w, phys_h, scale, width, height};
+    for (int i = 0; i < 8; i++) {
+        const char *t = part[i];
+        if (i == 0 && caller_flag) {
+            t = " ESP=yes req=";
+        }
+        while (*t) {
+            *m++ = *t++;
+        }
+        dbg_num(&m, num[i]);
+    }
+    *m++ = '\r';
+    *m++ = '\n';
+    struct regs r = {0};
+    r.intno = 0x21;
+    r.edx = (u32)(u16)(u32)fname;
+    r.eax = 0x3d02;
+    int86(&r);
+    if (r.flags & 1) {
+        r.eax = 0x3c00;
+        r.ecx = 0;
+        int86(&r);
+        if (r.flags & 1) {
+            return;
+        }
+    }
+    r.ebx = (u16)r.eax;
+    r.eax = 0x4202;
+    r.ecx = 0;
+    r.edx = 0;
+    int86(&r);
+    r.eax = 0x4000;
+    r.ecx = (u32)(m - message);
+    r.edx = (u32)(u16)(u32)message;
+    int86(&r);
+    r.eax = 0x3e00;
+    int86(&r);
+}
+#endif
 
 /// Reads the resolution from DOSCADVRES ("WxH") and the scale from DOSCADVSCALE ("S");
 /// a variable not set leaves its values as they are. ESP takes DOSCADESPRES instead when
@@ -3201,6 +3298,7 @@ COLD static void read_requested_mode(i32 *w, i32 *h, i32 *s)
     u16 env = 0;
     u16 p = 0;
     int esp = caller_is_esp();
+    open_esp = esp;
     if ((esp && find_variable("DOSCADESPRES=", &env, &p)) ||
         find_variable("DOSCADVRES=", &env, &p)) {
         i32 want_w = read_number(env, &p);
@@ -3230,71 +3328,101 @@ COLD static void read_requested_mode(i32 *w, i32 *h, i32 *s)
     if (find_variable("DOSCADIDLE=", &env, &p)) {
         idle_halt = (read_number(env, &p) != 0);
     }
+#ifdef DOSCAD_CALLER
+    // The caller log is off unless DOSCADCALLER=1.
+    caller_log = 0;
+    if (find_variable("DOSCADCALLER=", &env, &p)) {
+        caller_log = (read_number(env, &p) == 1);
+    }
+#endif
+    // The mouse wheel zooms (DOSCADWHEEL=1), never in ESP.
+    wheel_on = 0;
+    if (!esp && find_variable("DOSCADWHEEL=", &env, &p)) {
+        wheel_on = (read_number(env, &p) == 1);
+    }
 }
 
-/// Hooks INT 16h (int16_hook in doscad.asm) while the driver is open.
-COLD static void hook_keyboard(void)
+/// Points the interrupt vector at 0:slot to the handler of doscad.asm and keeps the one it
+/// replaces in old[]; *hooked tells whether that was done. Interrupts are off in the C code.
+COLD static void hook_vector(u16 slot, u16 handler, u16 old[2], int *hooked)
 {
-    if (keyboard_hooked || !idle_halt) {
+    if (*hooked) {
         return;
     }
-    struct regs g = {0};
-    g.intno = 0x21;
-    g.eax = 0x3516;
-    int86(&g);
+    u16 cs_now = code_segment();
+    u16 off = peek16(0, slot);
+    u16 seg = peek16(0, (u16)(slot + 2));
     // The vector may already be this hook: the image is resident and shared, and the ESP
     // launcher puts back the vector ESP had (this hook) after DRAFT or PCB386 unhooked it.
-    // old16 still holds the vector the hook replaced then (kept across loads, stub.asm);
-    // taking the hook itself as old16 would make every INT 16h call recurse for ever.
-    if ((u16)g.ebx == (u16)(u32)int16_hook && g.es == code_segment()) {
-        if (old16[1] != 0 && !(old16[0] == (u16)(u32)int16_hook && old16[1] == g.es)) {
-            keyboard_hooked = 1;
-        }
+    // old[] still holds the vector the hook replaced then (kept across loads, stub.asm);
+    // taking the hook itself as old[] would make every call of the interrupt recurse for ever.
+    if (off == handler && seg == cs_now) {
+        *hooked = old[1] != 0 && !(old[0] == handler && old[1] == cs_now);
         return;
     }
-    old16[0] = (u16)g.ebx;
-    old16[1] = g.es;
-    struct regs s = {0};
-    s.intno = 0x21;
-    s.eax = 0x2516;
-    s.edx = (u32)(u16)(u32)int16_hook;
-    int86(&s);
-    keyboard_hooked = 1;
+    // No handler to pass the calls on to (INT 33h without a mouse driver).
+    if ((off | seg) == 0) {
+        return;
+    }
+    old[0] = off;
+    old[1] = seg;
+    poke16(0, slot, handler);
+    poke16(0, (u16)(slot + 2), cs_now);
+    *hooked = 1;
 }
 
-/// Puts the hook back when the INT 16h vector has been reset to the one it replaced: the
-/// ESP launcher does that to the programs it starts (DRAFT, PCB_C, SDT_C). A vector set to
-/// anything else is left alone. Interrupts are off while the C code runs.
-static void keep_keyboard_hook(void)
+/// Puts a hook back when its vector has been reset to the one it replaced: the ESP launcher
+/// does that to the programs it starts (DRAFT, PCB_C, SDT_C). A vector set to anything else
+/// is left alone.
+static void keep_vector(u16 slot, u16 handler, const u16 old[2], int hooked)
 {
-    if (keyboard_hooked && peek16(0, 0x58) == old16[0] && peek16(0, 0x5a) == old16[1]) {
-        u16 cs_now;
-        __asm__ volatile("mov %%cs, %0" : "=r"(cs_now));
-        poke16(0, 0x58, (u16)(u32)int16_hook);
-        poke16(0, 0x5a, cs_now);
+    if (hooked && peek16(0, slot) == old[0] && peek16(0, (u16)(slot + 2)) == old[1]) {
+        poke16(0, slot, handler);
+        poke16(0, (u16)(slot + 2), code_segment());
     }
 }
 
-/// Restores INT 16h if the vector is still the hook's.
-COLD static void unhook_keyboard(void)
+/// Restores the vector if it is still the hook's.
+COLD static void unhook_vector(u16 slot, u16 handler, const u16 old[2], int *hooked)
 {
-    if (!keyboard_hooked) {
-        return;
+    if (*hooked && peek16(0, slot) == handler && peek16(0, (u16)(slot + 2)) == code_segment()) {
+        poke16(0, slot, old[0]);
+        poke16(0, (u16)(slot + 2), old[1]);
     }
-    struct regs g = {0};
-    g.intno = 0x21;
-    g.eax = 0x3516;
-    int86(&g);
-    u16 cs_now;
-    __asm__ volatile("mov %%cs, %0" : "=r"(cs_now));
-    if ((u16)g.ebx == (u16)(u32)int16_hook && g.es == cs_now) {
-        __asm__ volatile("pushw %%ds\n\tmov %0, %%ds\n\t"
-                         "mov $0x2516, %%ax\n\tint $0x21\n\tpopw %%ds"
-                         :
-                         : "r"(old16[1]), "d"(old16[0])
-                         : "ax", "memory");
+    *hooked = 0;
+}
+
+/// The two hooks of doscad.asm: vector address, handler.
+#define KEYBOARD 0x16 * 4, (u16)(u32)int16_hook, old16
+#define MOUSE 0x33 * 4, (u16)(u32)int33_hook, old33
+
+/// Hooks INT 33h (for the wheel, DOSCADWHEEL=1) and INT 16h (for the wheel and the idle
+/// halt) while the driver is open.
+COLD static void hook_inputs(void)
+{
+    pair_stage = 0;
+    wheel_dir = 0;
+    wheel_skip = 1;
+    if (wheel_on) {
+        hook_vector(MOUSE, &mouse_hooked);
+        // Without a mouse driver there is no wheel, and INT 33h must not be called.
+        wheel_on = (u8)mouse_hooked;
+    } else {
+        unhook_vector(MOUSE, &mouse_hooked);
     }
-    keyboard_hooked = 0;
+    idle_on = (u8)idle_halt;
+    if (idle_halt || wheel_on) {
+        hook_vector(KEYBOARD, &keyboard_hooked);
+    }
+}
+
+/// Takes both hooks out.
+COLD static void unhook_inputs(void)
+{
+    unhook_vector(KEYBOARD, &keyboard_hooked);
+    unhook_vector(MOUSE, &mouse_hooked);
+    pair_stage = 0;
+    wheel_dir = 0;
 }
 
 /// Finds the requested 8bpp mode; when the BIOS lacks it, the largest mode that fits in
@@ -3382,6 +3510,11 @@ COLD static int pick_mode(void)
     // 0: no DOSCADVSCALE, the scale follows the mode's height below; -1: ESP's.
     i32 s = 0;
     read_requested_mode(&want_w, &want_h, &s);
+#ifdef DOSCAD_CALLER
+    dbg_w = want_w;
+    dbg_h = want_h;
+    dbg_s = s;
+#endif
     mode_number = choose_mode(want_w, want_h);
     if (mode_number == 0 || !get_mode_info(mode_number)) {
         return 0;
@@ -3414,6 +3547,11 @@ COLD static int open_screen(void)
         return 0;
     }
     struct regs r = {0};
+#ifdef DOSCAD_CALLER
+    if (caller_log) {
+        report_caller();
+    }
+#endif
     r.eax = 0x4f02;
     r.ebx = mode_number;
     int86(&r);
@@ -3619,7 +3757,9 @@ static void run_entry(void)
     switch (g_entry) {
     case 0:
         entry_allocate();
-        if (opened) {
+        // Already open: ESP leaves the screen open when it starts DRAFT. A program of the other
+        // kind (not ESP after ESP, or the reverse) opens again with its own mode, scale and hooks.
+        if (opened && caller_is_esp() == open_esp) {
             return;
         }
         // Without the font nothing readable can be drawn: fail as without VESA.
@@ -3634,14 +3774,14 @@ static void run_entry(void)
         }
         opened = 1;
         set_timer_mode(2);
-        hook_keyboard();
+        hook_inputs();
         reset_state();
         ret_ax = 0;
         break;
     case 1:
         if (opened) {
             opened = 0;
-            unhook_keyboard();
+            unhook_inputs();
             set_timer_mode(3);
             struct regs t = {0};
             t.eax = 3;
@@ -4052,7 +4192,8 @@ void dispatch(void)
     if (opened && arrow_drawn) {
         hide_arrow();
     }
-    keep_keyboard_hook();
+    keep_vector(KEYBOARD, keyboard_hooked);
+    keep_vector(MOUSE, mouse_hooked);
     run_entry();
     if (opened && show_fps) {
         time_frame();
